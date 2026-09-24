@@ -1,0 +1,9 @@
+# Build output
+/staan-mcp
+/staan-mcp.exe
+
+# Local environment
+.env
+
+# OS/editor
+.DS_Store
