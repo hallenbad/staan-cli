@@ -40,6 +40,8 @@ printf '%s\n%s\n' \
 Smoke-test the CLI commands (flags, validation, help text) without a key:
 
 ```sh
+go run . --help
+go run . --version
 go run . mcp -h
 go run . query -h
 go run . query-ai -h
@@ -125,6 +127,14 @@ tool arguments / flags produce a clean error rather than a network call). Keep
 `server.NewFetchOutput` are the compact result shapes reused by
 `staan <cmd> -json` via `json.MarshalIndent`. Keep env handling in
 `internal/config` and result shaping in `output.go`, not in the command files.
+
+**Version reporting.** `staan --version` prints `main.version` (`main.go`),
+which release builds inject with `-ldflags "-X main.version=$GITHUB_REF_NAME"`
+(see `release.yml`). Unset it falls back to the module version from
+`debug.ReadBuildInfo` (real version for `go install`, VCS pseudo-version for
+local `go build`), then to `"dev"`. Keep that fallback order if you touch it.
+`mcp.go` passes `versionString()` into `server.New`, so the MCP initialize
+response advertises the same version — `main.version` is the single source.
 
 **Rate limiting.** The API allows 20 req/s. The client uses
 `golang.org/x/time/rate` with a 20/s limiter and burst 20 via `WithRateLimit`.

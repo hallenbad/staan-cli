@@ -15,6 +15,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime/debug"
 )
 
 const usage = `staan is a command line client for the Staan web search API.
@@ -33,6 +34,11 @@ Commands:
   fetch      extract main content (markdown or plain text) from 1 to 10 URLs
   skill      print the SKILL.md agent guide (e.g. staan skill > SKILL.md)
 
+Flags:
+
+  -h, --help     show this help
+  -v, --version  print the version
+
 Run "staan <command> -h" for a command's flags.
 
 Environment:
@@ -41,6 +47,24 @@ Environment:
   STAAN_API_BASE_URL  optional; overrides the API base URL
   STAAN_TIMEOUT       optional HTTP timeout, e.g. "10s" (default 10s; raise e.g. to 25s for live fetch calls)
 `
+
+// version is overridden at build time with
+//
+//	go build -ldflags "-X main.version=vX.Y.Z" -o staan .
+//
+// Release builds inject the git tag. Everything else (go build, go install,
+// go run) falls back to the module version from the build info, or "dev".
+var version = "dev"
+
+func versionString() string {
+	if version != "dev" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return version
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -68,7 +92,10 @@ func run(args []string) error {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
+	case "-v", "--version":
+		fmt.Printf("staan version %s\n", versionString())
+		return nil
 	default:
-		return fmt.Errorf("unknown command %q (run \"staan help\")", args[0])
+		return fmt.Errorf("unknown command %q (run \"staan --help\")", args[0])
 	}
 }

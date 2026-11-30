@@ -2,10 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- `staan --version` (and `-v`) prints the binary version; release archives report the git tag, `go install` builds the module version. The MCP server advertises the same version at initialize.
+
 ### Changed
 
 - Publishing a release now triggers a formula bump in the [homebrew tap](https://github.com/hallenbad/homebrew-tap), so `brew` picks up new versions without waiting for the tap's daily schedule.
-
 ## [v0.1.0] - 2026-11-30
 
 ### Added

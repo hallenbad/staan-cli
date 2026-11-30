@@ -235,3 +235,23 @@ func TestRunMCPHelpAndUnexpectedArg(t *testing.T) {
 		t.Error("expected error for unknown flag without exiting process")
 	}
 }
+
+func TestRunVersionAndHelp(t *testing.T) {
+	for _, args := range [][]string{{"--version"}, {"-v"}, {"--help"}, {"-h"}, {"help"}} {
+		if err := run(args); err != nil {
+			t.Errorf("run(%q) returned error: %v", args, err)
+		}
+	}
+}
+
+func TestVersionStringPrefersBuildTimeValue(t *testing.T) {
+	orig := version
+	t.Cleanup(func() { version = orig })
+	version = "v9.8.7"
+	if got := versionString(); got != "v9.8.7" {
+		t.Errorf("versionString() = %q, want %q", got, "v9.8.7")
+	}
+	if got := versionString(); got == "" {
+		t.Error("versionString() must never be empty")
+	}
+}
