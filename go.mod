@@ -3,7 +3,7 @@ module github.com/ralphkuehnert/staan-cli
 go 1.27.3
 
 require (
-	github.com/mark3labs/mcp-go v1.1.0
+	github.com/mark3labs/mcp-go v1.6.0
 	golang.org/x/time v0.16.0
 )
 
