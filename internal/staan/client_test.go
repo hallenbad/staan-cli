@@ -52,7 +52,7 @@ func TestSearchGETDecodesEnrichedResponse(t *testing.T) {
 		Market:        "en-us",
 		ExtraSnippets: true,
 		MaxSnippets:   5,
-		MinScore:      0.2,
+		MinScore:      new(0.2),
 		FullContent:   ContentMarkdown,
 	})
 	if err != nil {
@@ -140,7 +140,7 @@ func TestSearchPOSTIncludesEnrichmentFlags(t *testing.T) {
 		Market:         "en-us",
 		ExtraSnippets:  true,
 		MaxSnippets:    3,
-		MinScore:       0.1,
+		MinScore:       new(0.1),
 		IncludeDomains: []string{"a.com"},
 	})
 	if err != nil {
@@ -203,11 +203,14 @@ func TestValidate(t *testing.T) {
 		{"max offset ok", SearchParams{Query: "hello", Offset: 30}, false},
 		{"max_snippets too high", SearchParams{Query: "q", ExtraSnippets: true, MaxSnippets: 11}, true},
 		{"max_snippets ok", SearchParams{Query: "q", ExtraSnippets: true, MaxSnippets: 10}, false},
-		{"min_score too high", SearchParams{Query: "q", ExtraSnippets: true, MinScore: 1.5}, true},
+		{"min_score too high", SearchParams{Query: "q", ExtraSnippets: true, MinScore: new(1.5)}, true},
 		{"bad full_content", SearchParams{Query: "q", FullContent: "text"}, true},
 		{"full_content markdown ok", SearchParams{Query: "q", FullContent: ContentMarkdown}, false},
 		{"mutually exclusive domains", SearchParams{Query: "q", IncludeDomains: []string{"a.com"}, ExcludeDomains: []string{"b.com"}}, true},
 		{"too many include domains", SearchParams{Query: "q", IncludeDomains: make([]string, 11)}, true},
+		{"min_score zero ok", SearchParams{Query: "q", ExtraSnippets: true, MinScore: new(0.0)}, false},
+		{"empty include domain", SearchParams{Query: "q", IncludeDomains: []string{"a.com", " "}}, true},
+		{"empty exclude domain", SearchParams{Query: "q", ExcludeDomains: []string{""}}, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -225,5 +228,201 @@ func TestValidateQueryLength(t *testing.T) {
 	}
 	if err := (SearchParams{Query: strings.Repeat("a", MaxQueryLength+1)}).Validate(); err == nil {
 		t.Error("over max length should be rejected")
+	}
+}
+
+func TestSearchSendsZeroMinScore(t *testing.T) {
+	var rawQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawQuery = r.URL.RawQuery
+		fmt.Fprint(w, `{"search_id":"x","query":{"q":"q","market":"en-us","count":0,"offset":0},"web":{"results":[]}}`)
+	}))
+	defer srv.Close()
+
+	client := NewClient("secret", WithBaseURL(srv.URL), WithRateLimit(1000, 1))
+	if _, err := client.Search(context.Background(), SearchParams{Query: "q", ExtraSnippets: true, MinScore: new(0.0)}); err != nil {
+		t.Fatalf("Search error: %v", err)
+	}
+	if !strings.Contains(rawQuery, "min_score=0") {
+		t.Errorf("an explicit min_score of 0 must be sent, got query %q", rawQuery)
+	}
+}
+
+func TestSearchDefaultsMarket(t *testing.T) {
+	var rawQuery string
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawQuery = r.URL.RawQuery
+		body, _ = io.ReadAll(r.Body)
+		fmt.Fprint(w, `{"search_id":"x","query":{"q":"q","market":"en-us","count":0,"offset":0},"web":{"results":[]}}`)
+	}))
+	defer srv.Close()
+
+	client := NewClient("secret", WithBaseURL(srv.URL), WithRateLimit(1000, 1))
+	if _, err := client.Search(context.Background(), SearchParams{Query: "q"}); err != nil {
+		t.Fatalf("GET Search error: %v", err)
+	}
+	if !strings.Contains(rawQuery, "market="+DefaultMarket) {
+		t.Errorf("GET without a market must send %s, got query %q", DefaultMarket, rawQuery)
+	}
+
+	if _, err := client.Search(context.Background(), SearchParams{Query: "q", IncludeDomains: []string{"a.com"}}); err != nil {
+		t.Fatalf("POST Search error: %v", err)
+	}
+	if !strings.Contains(string(body), `"market":"`+DefaultMarket+`"`) {
+		t.Errorf("POST without a market must send %s, got body %s", DefaultMarket, body)
+	}
+}
+
+func TestSearchTruncatesRawErrorBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		fmt.Fprint(w, "<html>"+strings.Repeat("x", 5000)+"</html>")
+	}))
+	defer srv.Close()
+
+	client := NewClient("secret", WithBaseURL(srv.URL), WithRateLimit(1000, 1))
+	_, err := client.Search(context.Background(), SearchParams{Query: "q"})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("expected *APIError, got %v", err)
+	}
+	if len(apiErr.Message) > maxErrorMessageBytes+len("…") {
+		t.Errorf("error message is %d bytes, want at most %d", len(apiErr.Message), maxErrorMessageBytes)
+	}
+}
+
+const sampleFetchResponse = `{
+  "request_id": "01906c9e-7e3f-7000-8000-abc123def456",
+  "results": [
+    {
+      "url": "https://betterweb.qwant.com/",
+      "final_url": "https://betterweb.qwant.com/en/",
+      "title": "Better Web by Qwant",
+      "content": "# Better Web\n\nContent here.",
+      "file_type": "html",
+      "content_format": "markdown",
+      "metadata": {
+        "description": "Qwant's commitments.",
+        "language": "en",
+        "site_name": "Qwant",
+        "published_at": "2026-03-12T00:00:00.000Z"
+      },
+      "fetched_at": "2026-11-15T08:42:10.000Z",
+      "source": "cache"
+    }
+  ],
+  "errors": [
+    {
+      "url": "https://www.example.com/missing",
+      "status": "not_found",
+      "message": "The page was not found (HTTP 404)",
+      "http_status": 404
+    }
+  ],
+  "usage": { "urls_billed": 1 }
+}`
+
+func TestFetchPOSTDecodesResponse(t *testing.T) {
+	var gotMethod, gotPath, gotAuth, gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, sampleFetchResponse)
+	}))
+	defer srv.Close()
+
+	client := NewClient("secret", WithBaseURL(srv.URL), WithRateLimit(1000, 1))
+	maxAge := 0
+	resp, err := client.Fetch(context.Background(), FetchParams{
+		URLs:          []string{"https://betterweb.qwant.com/", "https://www.example.com/missing"},
+		Format:        FetchFormatMarkdown,
+		IncludeImages: true,
+		MaxAge:        &maxAge,
+	})
+	if err != nil {
+		t.Fatalf("Fetch returned error: %v", err)
+	}
+
+	if gotMethod != http.MethodPost {
+		t.Errorf("method = %s, want POST", gotMethod)
+	}
+	if gotPath != FetchPath {
+		t.Errorf("path = %s, want %s", gotPath, FetchPath)
+	}
+	if gotAuth != "Bearer secret" {
+		t.Errorf("Authorization = %q, want %q", gotAuth, "Bearer secret")
+	}
+	for _, want := range []string{`"max_age":0`, `"include_images":true`, `"format":"markdown"`} {
+		if !strings.Contains(gotBody, want) {
+			t.Errorf("body %s missing %s", gotBody, want)
+		}
+	}
+
+	if len(resp.Results) != 1 || resp.Results[0].Title != "Better Web by Qwant" {
+		t.Fatalf("unexpected results: %+v", resp.Results)
+	}
+	if resp.Results[0].Content == nil || !strings.Contains(*resp.Results[0].Content, "# Better Web") {
+		t.Errorf("unexpected content: %v", resp.Results[0].Content)
+	}
+	if len(resp.Errors) != 1 || resp.Errors[0].Status != "not_found" || resp.Errors[0].HTTPStatus != 404 {
+		t.Errorf("unexpected errors: %+v", resp.Errors)
+	}
+	if resp.Usage.URLsBilled != 1 {
+		t.Errorf("urls_billed = %d, want 1", resp.Usage.URLsBilled)
+	}
+}
+
+func TestFetchReturnsAPIErrorWithCode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"code":"SCOPE_NOT_GRANTED"}`)
+	}))
+	defer srv.Close()
+
+	client := NewClient("secret", WithBaseURL(srv.URL), WithRateLimit(1000, 1))
+	_, err := client.Fetch(context.Background(), FetchParams{URLs: []string{"https://example.com"}})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("expected *APIError, got %v", err)
+	}
+	if apiErr.StatusCode != http.StatusForbidden || apiErr.Message != "SCOPE_NOT_GRANTED" {
+		t.Errorf("got status=%d message=%q", apiErr.StatusCode, apiErr.Message)
+	}
+}
+
+func TestFetchValidate(t *testing.T) {
+	negTwo := -2
+	negOne := -1
+	zero := 0
+	tests := []struct {
+		name    string
+		params  FetchParams
+		wantErr bool
+	}{
+		{"valid single", FetchParams{URLs: []string{"https://example.com"}}, false},
+		{"valid bare host", FetchParams{URLs: []string{"example.com/page"}}, false},
+		{"empty urls", FetchParams{URLs: nil}, true},
+		{"too many urls", FetchParams{URLs: make([]string, 11)}, true},
+		{"blank url", FetchParams{URLs: []string{" "}}, true},
+		{"ftp scheme rejected", FetchParams{URLs: []string{"ftp://example.com/file"}}, true},
+		{"mailto scheme rejected", FetchParams{URLs: []string{"mailto:test@example.com"}}, true},
+		{"bad format", FetchParams{URLs: []string{"https://example.com"}, Format: "html"}, true},
+		{"include_images with text", FetchParams{URLs: []string{"https://example.com"}, Format: FetchFormatText, IncludeImages: true}, true},
+		{"max_age -1 ok", FetchParams{URLs: []string{"https://example.com"}, MaxAge: &negOne}, false},
+		{"max_age 0 ok", FetchParams{URLs: []string{"https://example.com"}, MaxAge: &zero}, false},
+		{"max_age -2 rejected", FetchParams{URLs: []string{"https://example.com"}, MaxAge: &negTwo}, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.params.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() error = %v, wantErr = %v", err, tc.wantErr)
+			}
+		})
 	}
 }

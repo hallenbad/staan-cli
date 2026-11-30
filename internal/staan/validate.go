@@ -2,6 +2,7 @@ package staan
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -29,7 +30,7 @@ func (p SearchParams) Validate() error {
 		if p.MaxSnippets != 0 && (p.MaxSnippets < MinSnippets || p.MaxSnippets > MaxSnippets) {
 			return fmt.Errorf("max_snippets must be between %d and %d", MinSnippets, MaxSnippets)
 		}
-		if p.MinScore < 0 || p.MinScore > 1 {
+		if p.MinScore != nil && !(*p.MinScore >= 0 && *p.MinScore <= 1) {
 			return fmt.Errorf("min_score must be between 0 and 1")
 		}
 	}
@@ -44,10 +45,25 @@ func (p SearchParams) Validate() error {
 	if len(p.ExcludeDomains) > MaxDomains {
 		return fmt.Errorf("exclude_domains accepts at most %d domains", MaxDomains)
 	}
+	if err := validateDomains("include_domains", p.IncludeDomains); err != nil {
+		return err
+	}
+	if err := validateDomains("exclude_domains", p.ExcludeDomains); err != nil {
+		return err
+	}
 	if len(p.IncludeDomains) > 0 && len(p.ExcludeDomains) > 0 {
 		return fmt.Errorf("include_domains and exclude_domains are mutually exclusive")
 	}
 
+	return nil
+}
+
+func validateDomains(name string, domains []string) error {
+	for _, d := range domains {
+		if strings.TrimSpace(d) == "" {
+			return fmt.Errorf("%s must not contain empty entries", name)
+		}
+	}
 	return nil
 }
 
@@ -58,4 +74,63 @@ func isSupportedMarket(market string) bool {
 		}
 	}
 	return false
+}
+
+// Validate checks FetchParams against the documented /v1/fetch API limits.
+func (p FetchParams) Validate() error {
+	if len(p.URLs) < MinFetchURLs {
+		return fmt.Errorf("urls requires at least %d URL", MinFetchURLs)
+	}
+	if len(p.URLs) > MaxFetchURLs {
+		return fmt.Errorf("urls accepts at most %d URLs", MaxFetchURLs)
+	}
+	for _, raw := range p.URLs {
+		u := strings.TrimSpace(raw)
+		if u == "" {
+			return fmt.Errorf("urls must not contain empty entries")
+		}
+		if err := validateFetchURL(u); err != nil {
+			return err
+		}
+	}
+
+	if p.Format != "" && p.Format != FetchFormatMarkdown && p.Format != FetchFormatText {
+		return fmt.Errorf("format must be %q or %q", FetchFormatMarkdown, FetchFormatText)
+	}
+	if p.IncludeImages && p.Format == FetchFormatText {
+		return fmt.Errorf("include_images requires format %q", FetchFormatMarkdown)
+	}
+	if p.MaxAge != nil && *p.MaxAge < MinMaxAge {
+		return fmt.Errorf("max_age must be >= %d", MinMaxAge)
+	}
+
+	return nil
+}
+
+func validateFetchURL(raw string) error {
+	if strings.Contains(raw, "://") {
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			return fmt.Errorf("invalid URL %q: %w", raw, err)
+		}
+		if parsed.Scheme != "http" && parsed.Scheme != "https" {
+			return fmt.Errorf("URL %q must use http or https", raw)
+		}
+		if parsed.Host == "" {
+			return fmt.Errorf("URL %q is missing a host", raw)
+		}
+		return nil
+	}
+	// Reject non-http(s) schemes like mailto:user@example.com without "://".
+	if idx := strings.Index(raw, ":"); idx > 0 {
+		prefix := raw[:idx]
+		if !strings.Contains(prefix, "/") && !strings.Contains(prefix, ".") {
+			return fmt.Errorf("URL %q must use http or https", raw)
+		}
+	}
+	parsed, err := url.Parse("https://" + raw)
+	if err != nil || parsed.Host == "" {
+		return fmt.Errorf("invalid URL %q", raw)
+	}
+	return nil
 }

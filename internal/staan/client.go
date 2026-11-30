@@ -24,6 +24,9 @@ const (
 	DefaultRateLimit = 20
 	// DefaultRateBurst is the token bucket burst size.
 	DefaultRateBurst = 20
+
+	// maxErrorMessageBytes caps a raw error body copied into APIError.
+	maxErrorMessageBytes = 500
 )
 
 // Client is a Staan Web Search API client. It is safe for concurrent use.
@@ -164,6 +167,79 @@ func (c *Client) do(ctx context.Context, method string, params SearchParams) (*S
 	return &out, nil
 }
 
+// Fetch retrieves and extracts the main content of 1 to 10 URLs via POST /v1/fetch.
+func (c *Client) Fetch(ctx context.Context, params FetchParams) (*FetchResponse, error) {
+	if strings.TrimSpace(c.apiKey) == "" {
+		return nil, fmt.Errorf("staan: missing API key")
+	}
+	if err := params.Validate(); err != nil {
+		return nil, fmt.Errorf("staan: invalid params: %w", err)
+	}
+	if err := c.limiter.Wait(ctx); err != nil {
+		return nil, fmt.Errorf("staan: rate limiter: %w", err)
+	}
+
+	payload, err := json.Marshal(params.toRequest())
+	if err != nil {
+		return nil, fmt.Errorf("staan: encode request: %w", err)
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+FetchPath, bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("staan: build request: %w", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+c.apiKey)
+	request.Header.Set("Accept", "application/json")
+
+	resp, err := c.httpClient.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("staan: request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("staan: read response: %w", err)
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &APIError{StatusCode: resp.StatusCode, Message: extractMessage(raw)}
+	}
+
+	var out FetchResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("staan: decode response: %w", err)
+	}
+	return &out, nil
+}
+
+type fetchRequest struct {
+	URLs           []string `json:"urls"`
+	Format         string   `json:"format,omitempty"`
+	IncludeImages  bool     `json:"include_images,omitempty"`
+	IncludeRawHTML bool     `json:"include_raw_html,omitempty"`
+	MaxAge         *int     `json:"max_age,omitempty"`
+}
+
+func (p FetchParams) toRequest() fetchRequest {
+	urls := make([]string, len(p.URLs))
+	for i, u := range p.URLs {
+		urls[i] = strings.TrimSpace(u)
+	}
+	req := fetchRequest{
+		URLs:           urls,
+		Format:         p.Format,
+		IncludeImages:  p.IncludeImages,
+		IncludeRawHTML: p.IncludeRawHTML,
+	}
+	if p.MaxAge != nil {
+		maxAge := *p.MaxAge
+		req.MaxAge = &maxAge
+	}
+	return req
+}
+
 // searchRequest is the JSON body sent on POST. Fields are omitted when unset
 // so the API applies its own defaults.
 type searchRequest struct {
@@ -181,7 +257,7 @@ type searchRequest struct {
 func (p SearchParams) toRequest() searchRequest {
 	req := searchRequest{
 		Q:              p.Query,
-		Market:         p.Market,
+		Market:         p.market(),
 		FullContent:    p.FullContent,
 		IncludeDomains: p.IncludeDomains,
 		ExcludeDomains: p.ExcludeDomains,
@@ -198,8 +274,8 @@ func (p SearchParams) toRequest() searchRequest {
 		snippets := p.MaxSnippets
 		req.MaxSnippets = &snippets
 	}
-	if p.ExtraSnippets && p.MinScore > 0 {
-		score := p.MinScore
+	if p.ExtraSnippets && p.MinScore != nil {
+		score := *p.MinScore
 		req.MinScore = &score
 	}
 	return req
@@ -208,9 +284,7 @@ func (p SearchParams) toRequest() searchRequest {
 func (p SearchParams) encodeQuery() string {
 	values := url.Values{}
 	values.Set("q", p.Query)
-	if p.Market != "" {
-		values.Set("market", p.Market)
-	}
+	values.Set("market", p.market())
 	if p.Offset != 0 {
 		values.Set("offset", strconv.Itoa(p.Offset))
 	}
@@ -219,8 +293,8 @@ func (p SearchParams) encodeQuery() string {
 		if p.MaxSnippets != 0 {
 			values.Set("max_snippets", strconv.Itoa(p.MaxSnippets))
 		}
-		if p.MinScore > 0 {
-			values.Set("min_score", strconv.FormatFloat(p.MinScore, 'f', -1, 64))
+		if p.MinScore != nil {
+			values.Set("min_score", strconv.FormatFloat(*p.MinScore, 'f', -1, 64))
 		}
 	}
 	if p.FullContent != "" {
@@ -229,10 +303,19 @@ func (p SearchParams) encodeQuery() string {
 	return values.Encode()
 }
 
+// market returns the market to send, substituting DefaultMarket when unset.
+func (p SearchParams) market() string {
+	if p.Market == "" {
+		return DefaultMarket
+	}
+	return p.Market
+}
+
 // extractMessage pulls a human-readable error out of an API error body,
 // falling back to the raw body when it is not the expected shape.
 func extractMessage(raw []byte) string {
 	var envelope struct {
+		Code    string `json:"code"`
 		Error   string `json:"error"`
 		Message string `json:"message"`
 	}
@@ -240,9 +323,18 @@ func extractMessage(raw []byte) string {
 		if envelope.Message != "" {
 			return envelope.Message
 		}
+		if envelope.Code != "" {
+			return envelope.Code
+		}
 		if envelope.Error != "" {
 			return envelope.Error
 		}
 	}
-	return strings.TrimSpace(string(raw))
+	// A non-JSON body is often an HTML error page from a proxy; keep the start
+	// only, since the message ends up in the agent's context.
+	msg := strings.TrimSpace(string(raw))
+	if len(msg) > maxErrorMessageBytes {
+		msg = strings.ToValidUTF8(msg[:maxErrorMessageBytes], "") + "…"
+	}
+	return msg
 }
