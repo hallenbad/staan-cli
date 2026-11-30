@@ -27,6 +27,10 @@ const (
 
 	// maxErrorMessageBytes caps a raw error body copied into APIError.
 	maxErrorMessageBytes = 500
+	// maxErrorBodyBytes caps how much of an error response body is read.
+	maxErrorBodyBytes = 64 << 10
+	// maxResponseBodyBytes caps how much of a 2xx JSON response body is read.
+	maxResponseBodyBytes = 64 << 20
 )
 
 // Client is a Staan Web Search API client. It is safe for concurrent use.
@@ -35,6 +39,7 @@ type Client struct {
 	baseURL    string
 	httpClient *http.Client
 	limiter    *rate.Limiter
+	timeout    *time.Duration
 }
 
 // Option customizes a Client.
@@ -45,18 +50,21 @@ func WithBaseURL(baseURL string) Option {
 	return func(c *Client) { c.baseURL = strings.TrimRight(baseURL, "/") }
 }
 
-// WithHTTPClient replaces the underlying HTTP client.
+// WithHTTPClient replaces the underlying HTTP client (shallow-copied so client
+// options do not mutate the caller's instance).
 func WithHTTPClient(hc *http.Client) Option {
-	return func(c *Client) { c.httpClient = hc }
+	return func(c *Client) {
+		if hc != nil {
+			cp := *hc
+			c.httpClient = &cp
+		}
+	}
 }
 
 // WithTimeout sets the HTTP client timeout.
 func WithTimeout(d time.Duration) Option {
 	return func(c *Client) {
-		if c.httpClient == nil {
-			c.httpClient = &http.Client{}
-		}
-		c.httpClient.Timeout = d
+		c.timeout = &d
 	}
 }
 
@@ -69,13 +77,18 @@ func WithRateLimit(perSecond float64, burst int) Option {
 // empty.
 func NewClient(apiKey string, opts ...Option) *Client {
 	c := &Client{
-		apiKey:     apiKey,
-		baseURL:    DefaultBaseURL,
-		httpClient: &http.Client{Timeout: DefaultTimeout},
-		limiter:    rate.NewLimiter(DefaultRateLimit, DefaultRateBurst),
+		apiKey:  apiKey,
+		baseURL: DefaultBaseURL,
+		limiter: rate.NewLimiter(DefaultRateLimit, DefaultRateBurst),
 	}
 	for _, opt := range opts {
 		opt(c)
+	}
+	if c.httpClient == nil {
+		c.httpClient = &http.Client{Timeout: DefaultTimeout}
+	}
+	if c.timeout != nil {
+		c.httpClient.Timeout = *c.timeout
 	}
 	return c
 }
@@ -151,9 +164,9 @@ func (c *Client) do(ctx context.Context, method string, params SearchParams) (*S
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := readResponseBody(resp)
 	if err != nil {
-		return nil, fmt.Errorf("staan: read response: %w", err)
+		return nil, err
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -198,9 +211,9 @@ func (c *Client) Fetch(ctx context.Context, params FetchParams) (*FetchResponse,
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := readResponseBody(resp)
 	if err != nil {
-		return nil, fmt.Errorf("staan: read response: %w", err)
+		return nil, err
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -259,8 +272,8 @@ func (p SearchParams) toRequest() searchRequest {
 		Q:              p.Query,
 		Market:         p.market(),
 		FullContent:    p.FullContent,
-		IncludeDomains: p.IncludeDomains,
-		ExcludeDomains: p.ExcludeDomains,
+		IncludeDomains: trimSlice(p.IncludeDomains),
+		ExcludeDomains: trimSlice(p.ExcludeDomains),
 	}
 	if p.Offset != 0 {
 		offset := p.Offset
@@ -309,6 +322,37 @@ func (p SearchParams) market() string {
 		return DefaultMarket
 	}
 	return p.Market
+}
+
+func trimSlice(items []string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, len(items))
+	for i, s := range items {
+		out[i] = strings.TrimSpace(s)
+	}
+	return out
+}
+
+func readResponseBody(resp *http.Response) ([]byte, error) {
+	limit := int64(maxResponseBodyBytes)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		limit = maxErrorBodyBytes
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+		if err != nil {
+			return nil, fmt.Errorf("staan: read response: %w", err)
+		}
+		return raw, nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("staan: read response: %w", err)
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("staan: response body exceeds %d bytes", limit)
+	}
+	return raw, nil
 }
 
 // extractMessage pulls a human-readable error out of an API error body,

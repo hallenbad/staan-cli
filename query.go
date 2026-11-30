@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -39,9 +40,9 @@ func newSearchFlags(fs *flag.FlagSet, enriched bool) *searchFlags {
 	fs.IntVar(&f.offset, "offset", 0,
 		"pagination offset into the result list, one of 0, 10, 20, 30")
 	fs.StringVar(&f.includeDomains, "include-domains", "",
-		"comma-separated domains to keep, e.g. \"docs.python.org,github.com\" (max 10; filters the result list, so fewer results come back)")
+		"comma-separated domains or site sections to keep, e.g. \"docs.python.org,linkedin.com/in\" (max 20; filters the result list, so fewer results come back)")
 	fs.StringVar(&f.excludeDomains, "exclude-domains", "",
-		"comma-separated domains to drop, e.g. \"pinterest.com,quora.com\" (max 10; filters the result list, so fewer results come back)")
+		"comma-separated domains or site sections to drop, e.g. \"pinterest.com,quora.com\" (max 20; filters the result list, so fewer results come back)")
 	fs.BoolVar(&f.jsonOut, "json", false,
 		"print the compact JSON also returned by the mcp command's web_search tool")
 	if enriched {
@@ -64,13 +65,17 @@ func runQueryAI(args []string) error {
 }
 
 func runSearch(name string, args []string, enriched bool) error {
-	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
 	f := newSearchFlags(fs, enriched)
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage: staan %s [flags] \"search terms\"\n\nFlags:\n", name)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 

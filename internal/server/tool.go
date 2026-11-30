@@ -12,7 +12,23 @@ import (
 	"github.com/ralphkuehnert/staan-cli/internal/staan"
 )
 
-// webSearchTool declares the input schema for the single web_search tool. The
+func nullable() mcp.PropertyOption {
+	return func(schema map[string]any) {
+		if t, ok := schema["type"].(string); ok {
+			schema["type"] = []string{t, "null"}
+		}
+		if rawEnum, ok := schema["enum"].([]string); ok {
+			enum := make([]any, 0, len(rawEnum)+1)
+			for _, v := range rawEnum {
+				enum = append(enum, v)
+			}
+			enum = append(enum, nil)
+			schema["enum"] = enum
+		}
+	}
+}
+
+// webSearchTool declares the input schema for the web_search tool. The
 // tool always returns enriched ("for AI") results: page content is fetched,
 // chunked, and reranked on every call. The remaining parameters tune that
 // enrichment or add the full page body.
@@ -58,6 +74,7 @@ func webSearchTool() mcp.Tool {
 			mcp.Description("Restrict the search to a specific market (language and region). Use it when you know the user wants results localized to a particular area; otherwise the default en-us is a good general choice. Available markets: fr-fr (French), de-de (German), and the English variants en-us, en-gb, en-fr, en-ca, en-au, en-in, en-ie, en-nz, en-za, en-sg."),
 			mcp.Enum(staan.SupportedMarkets...),
 			mcp.DefaultString(staan.DefaultMarket),
+			nullable(),
 		),
 		mcp.WithInteger("offset",
 			mcp.Description("Pagination offset into the result list. Results arrive in pages of 10, so valid values are 0, 10, 20, or 30 (four pages total). Use it to page deeper only after the first page is clearly insufficient, not to broaden a single query."),
@@ -65,32 +82,38 @@ func webSearchTool() mcp.Tool {
 			mcp.Max(staan.MaxOffset),
 			mcp.MultipleOf(staan.OffsetStep),
 			mcp.DefaultNumber(0),
+			nullable(),
 		),
 		mcp.WithInteger("max_snippets",
 			mcp.Description("Maximum scored content chunks to return per URL (1-10). Each chunk is page text semantically matched to the query and reranked, so the default suits most answers; raise it only when a single result needs broader coverage. It does not change how many results are returned, use offset to see more results."),
 			mcp.Min(staan.MinSnippets),
 			mcp.Max(staan.MaxSnippets),
 			mcp.DefaultNumber(staan.DefaultMaxSnippets),
+			nullable(),
 		),
 		mcp.WithNumber("min_score",
 			mcp.Description("Minimum relevance score in [0, 1] a chunk must reach to be included. Raise it to cut marginal or off-topic chunks; lower it to keep more. The default drops only clearly irrelevant text."),
 			mcp.Min(0.0),
 			mcp.Max(1.0),
 			mcp.DefaultNumber(staan.DefaultMinScore),
+			nullable(),
 		),
 		mcp.WithString("full_content",
 			mcp.Description("Also return each result's full page body. Set this only when you genuinely need a page's full content and cannot obtain it another way (for example with web_fetch); the scored chunks already answer most questions. It adds latency and enlarges the response. Prefer markdown for LLM prompts, html for raw markup."),
 			mcp.Enum(staan.ContentMarkdown, staan.ContentHTML),
+			nullable(),
 		),
 		mcp.WithArray("include_domains",
-			mcp.Description("Keep only results from these domains (max 10), e.g. ['docs.python.org', 'github.com']. This filters the result list, so fewer results come back, possibly none. Omit unless specific sources are wanted; mutually exclusive with exclude_domains, so pass one or the other, never both."),
+			mcp.Description("Keep only results from these domains or site sections (max 20), e.g. ['docs.python.org', 'linkedin.com/in']. Entries must be lowercase without protocol or www. This filters the result list, so fewer results come back, possibly none. Omit unless specific sources are wanted; mutually exclusive with exclude_domains, so pass one or the other, never both."),
 			mcp.WithStringItems(),
 			mcp.MaxItems(staan.MaxDomains),
+			nullable(),
 		),
 		mcp.WithArray("exclude_domains",
-			mcp.Description("Drop results from these domains (max 10), e.g. ['pinterest.com', 'quora.com']. This filters the result list, so fewer results come back. Omit unless needed; mutually exclusive with include_domains, so pass one or the other, never both."),
+			mcp.Description("Drop results from these domains or site sections (max 20), e.g. ['pinterest.com', 'quora.com']. Entries must be lowercase without protocol or www. This filters the result list, so fewer results come back. Omit unless needed; mutually exclusive with include_domains, so pass one or the other, never both."),
 			mcp.WithStringItems(),
 			mcp.MaxItems(staan.MaxDomains),
+			nullable(),
 		),
 	)
 }
@@ -284,18 +307,22 @@ func webFetchTool() mcp.Tool {
 			mcp.Description("Requested format for extracted main content: \"markdown\" (default) or \"text\". PDF/DOCX and some indexed pages return \"text\" regardless (check content_format)."),
 			mcp.Enum(staan.FetchFormatMarkdown, staan.FetchFormatText),
 			mcp.DefaultString(staan.FetchFormatMarkdown),
+			nullable(),
 		),
 		mcp.WithBoolean("include_images",
 			mcp.Description("Keep main-content images as ![description](URL) in markdown output. Requires format=\"markdown\". Ignored for PDF/DOCX."),
 			mcp.DefaultBool(false),
+			nullable(),
 		),
 		mcp.WithBoolean("include_raw_html",
 			mcp.Description("Also return raw_html for each page (even when main content extraction fails). Adds considerable size; not available for PDF/DOCX."),
 			mcp.DefaultBool(false),
+			nullable(),
 		),
 		mcp.WithInteger("max_age",
 			mcp.Description("Maximum cached age in seconds. Omit to accept any cached version and live-fetch missing URLs; 0 always fetches live; -1 serves cache only."),
 			mcp.Min(staan.MinMaxAge),
+			nullable(),
 		),
 	)
 }

@@ -1,6 +1,6 @@
 // Package config builds a Staan API client from STAAN_* environment
-// variables. It is shared by the staan-mcp MCP server and the staan CLI so
-// both binaries read the same configuration the same way.
+// variables. It is shared by the staan MCP server and CLI commands so all
+// subcommands read the same configuration the same way.
 package config
 
 import (
@@ -30,6 +30,9 @@ func NewClient() (*staan.Client, error) {
 		d, err := time.ParseDuration(timeout)
 		if err != nil {
 			return nil, fmt.Errorf("invalid STAAN_TIMEOUT: %w", err)
+		}
+		if d <= 0 {
+			return nil, fmt.Errorf("invalid STAAN_TIMEOUT: must be positive")
 		}
 		opts = append(opts, staan.WithTimeout(d))
 	}

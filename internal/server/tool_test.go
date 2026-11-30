@@ -139,6 +139,41 @@ func TestServerValidatesInputSchema(t *testing.T) {
 	}
 }
 
+func TestServerAllowsNullOptionalArgumentsThroughSchemaValidation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"search_id":"x","query":{"q":"q","market":"en-us","count":0,"offset":0},"web":{"results":[]}}`)
+	}))
+	defer srv.Close()
+
+	client := staan.NewClient("secret", staan.WithBaseURL(srv.URL), staan.WithRateLimit(1000, 1))
+	s := New(client)
+
+	searchMsg := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"web_search","arguments":{"q":"q","market":null,"offset":null,"max_snippets":null,"min_score":null,"full_content":null,"include_domains":null,"exclude_domains":null}}}`
+	searchOut, err := json.Marshal(s.HandleMessage(context.Background(), []byte(searchMsg)))
+	if err != nil {
+		t.Fatalf("marshal search response: %v", err)
+	}
+	if strings.Contains(string(searchOut), `"isError":true`) {
+		t.Errorf("null optional web_search arguments should pass schema validation, got %s", searchOut)
+	}
+
+	fetchSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"request_id":"req-1","results":[],"errors":[],"usage":{"urls_billed":0}}`)
+	}))
+	defer fetchSrv.Close()
+
+	fetchClient := staan.NewClient("secret", staan.WithBaseURL(fetchSrv.URL), staan.WithRateLimit(1000, 1))
+	fetchServer := New(fetchClient)
+	fetchMsg := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"web_fetch","arguments":{"urls":["https://example.com"],"format":null,"include_images":null,"include_raw_html":null,"max_age":null}}}`
+	fetchOut, err := json.Marshal(fetchServer.HandleMessage(context.Background(), []byte(fetchMsg)))
+	if err != nil {
+		t.Fatalf("marshal fetch response: %v", err)
+	}
+	if strings.Contains(string(fetchOut), `"isError":true`) {
+		t.Errorf("null optional web_fetch arguments should pass schema validation, got %s", fetchOut)
+	}
+}
+
 func TestWebSearchHandlerSendsEnrichmentFlags(t *testing.T) {
 	var rawQuery, method string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

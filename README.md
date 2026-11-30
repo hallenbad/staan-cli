@@ -30,7 +30,7 @@ All commands read the same configuration:
 | --------------------- | -------- | ------------------------ | ------------------------------------- |
 | `STAAN_API_KEY`       | yes      | —                        | Staan API key, sent as a Bearer token |
 | `STAAN_API_BASE_URL`  | no       | `https://api.staan.ai`   | Override the API base URL             |
-| `STAAN_TIMEOUT`       | no       | `10s`                    | HTTP timeout (Go duration)            |
+| `STAAN_TIMEOUT`       | no       | `10s`                    | HTTP timeout (Go duration); raise (e.g. `25s`) for live `fetch` calls (`fetch` has a 20s per-URL live timeout) |
 
 ## MCP server
 
@@ -76,8 +76,8 @@ Both commands take the query as positional text (quote it) after the flags:
 | ------------------- | ------------ | ------------------------------------------------------------------------- |
 | `-market`           | both         | Search market, e.g. `en-us` (default), `de-de`, `fr-fr`.                  |
 | `-offset`           | both         | `0`, `10`, `20`, `30`.                                                    |
-| `-include-domains`  | both         | Comma-separated (max 10). Keeps only matching results, so fewer come back. Mutually exclusive with `-exclude-domains`. |
-| `-exclude-domains`  | both         | Comma-separated (max 10). Drops matching results, so fewer come back.     |
+| `-include-domains`  | both         | Comma-separated domains or site sections, e.g. `linkedin.com/in` (max 20). Keeps only matching results, so fewer come back. Mutually exclusive with `-exclude-domains`. |
+| `-exclude-domains`  | both         | Comma-separated domains or site sections (max 20). Drops matching results, so fewer come back. Mutually exclusive with `-include-domains`. |
 | `-json`             | both         | Print the compact JSON also returned by the `web_search` tool.            |
 | `-max-snippets`     | `query-ai`   | Scored chunks per URL (1–10). Default `3`.                                |
 | `-min-score`        | `query-ai`   | Chunk relevance floor (0–1). Default `0.1`.                               |
@@ -125,8 +125,8 @@ staan skill > .agents/skills/staan/SKILL.md
 | `max_snippets`    | integer    | no       | Scored chunks per URL (1–10). Default `3`.                   |
 | `min_score`       | number     | no       | Chunk relevance floor (0–1). Default `0.1`.                  |
 | `full_content`    | string     | no       | `markdown` or `html`. Adds full page bodies; only when a page's content is truly needed and can't be fetched otherwise. |
-| `include_domains` | string[]   | no       | Max 10. Keeps only matching results, so fewer come back. Mutually exclusive with `exclude_domains`. |
-| `exclude_domains` | string[]   | no       | Max 10. Drops matching results, so fewer come back. Mutually exclusive with `include_domains`. |
+| `include_domains` | string[]   | no       | Max 20 domains or site sections (e.g. `linkedin.com/in`). Keeps only matching results, so fewer come back. Mutually exclusive with `exclude_domains`. |
+| `exclude_domains` | string[]   | no       | Max 20 domains or site sections. Drops matching results, so fewer come back. Mutually exclusive with `include_domains`. |
 
 Enrichment (`extra_snippets`) is always on, so the tool does not expose it as an
 argument.
@@ -164,6 +164,44 @@ Enrichment adds latency: budget ~8–10s per call.
 | `include_images`   | boolean    | no       | Keep images in `markdown` output (default `false`).          |
 | `include_raw_html` | boolean    | no       | Also return `raw_html` (default `false`).                    |
 | `max_age`          | integer    | no       | Max cached age in seconds (`0` = live, `-1` = cache only).   |
+
+The response is a compact JSON view of the Staan Fetch response (`request_id`,
+`usage`, `metadata.description`, and `metadata.image` are dropped; remaining
+metadata fields are flattened onto each result):
+
+```json
+{
+  "results": [
+    {
+      "url": "…",
+      "final_url": "…",
+      "title": "…",
+      "content": "extracted markdown/text, or null when extraction failed with include_raw_html",
+      "content_error": "extraction_failed or too_short (when content is null)",
+      "content_format": "markdown or text",
+      "file_type": "html, pdf, or docx",
+      "raw_html": "only when include_raw_html=true",
+      "published_at": "…",
+      "language": "…",
+      "site_name": "…",
+      "source": "cache or live",
+      "fetched_at": "…"
+    }
+  ],
+  "errors": [
+    {
+      "url": "…",
+      "status": "timeout | blocked | not_found | unsupported | error",
+      "message": "…",
+      "http_status": 404
+    }
+  ]
+}
+```
+
+The Fetch API is in beta and requires Fetch scope enabled on `STAAN_API_KEY`
+(otherwise returns `403 SCOPE_NOT_GRANTED`). Live fetches can take up to 20s per
+URL; raise `STAAN_TIMEOUT` (e.g. `25s`) if live fetches time out locally.
 
 ## Development
 

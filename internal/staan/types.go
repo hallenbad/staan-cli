@@ -29,8 +29,8 @@ const (
 	OffsetStep = 10
 	// ResultsPerPage is fixed at 10 by the API.
 	ResultsPerPage = 10
-	// MaxDomains is the maximum number of include/exclude domains.
-	MaxDomains = 10
+	// MaxDomains is the maximum number of include/exclude domains or site sections.
+	MaxDomains = 20
 
 	// MinSnippets and MaxSnippets bound max_snippets.
 	MinSnippets = 1
@@ -103,14 +103,14 @@ type SearchParams struct {
 	// Setting it also triggers reranking.
 	FullContent string
 
-	// IncludeDomains restricts results to these domains (POST only, max 10).
-	// Mutually exclusive with ExcludeDomains. It filters the result list
-	// rather than steering the search, so fewer results (possibly none) come
-	// back.
+	// IncludeDomains restricts results to these domains or site sections, e.g.
+	// "linkedin.com/in" (POST only, max 20). Mutually exclusive with
+	// ExcludeDomains. It filters the result list rather than steering the
+	// search, so fewer results (possibly none) come back.
 	IncludeDomains []string
-	// ExcludeDomains removes these domains from results (POST only, max 10).
-	// Mutually exclusive with IncludeDomains. Like IncludeDomains, it shrinks
-	// the result list.
+	// ExcludeDomains removes these domains or site sections from results
+	// (POST only, max 20). Mutually exclusive with IncludeDomains. Like
+	// IncludeDomains, it shrinks the result list.
 	ExcludeDomains []string
 }
 

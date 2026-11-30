@@ -121,11 +121,14 @@ func validateFetchURL(raw string) error {
 		}
 		return nil
 	}
-	// Reject non-http(s) schemes like mailto:user@example.com without "://".
-	if idx := strings.Index(raw, ":"); idx > 0 {
-		prefix := raw[:idx]
-		if !strings.Contains(prefix, "/") && !strings.Contains(prefix, ".") {
-			return fmt.Errorf("URL %q must use http or https", raw)
+	// Reject non-http(s) schemes like mailto:user@example.com without "://",
+	// while still allowing bare host:port (e.g. localhost:8080) and IPv6 literals.
+	if !strings.HasPrefix(raw, "[") {
+		if idx := strings.Index(raw, ":"); idx > 0 {
+			prefix := raw[:idx]
+			if !strings.Contains(prefix, "/") && !strings.Contains(prefix, ".") && !startsWithPort(raw[idx+1:]) {
+				return fmt.Errorf("URL %q must use http or https", raw)
+			}
 		}
 	}
 	parsed, err := url.Parse("https://" + raw)
@@ -133,4 +136,22 @@ func validateFetchURL(raw string) error {
 		return fmt.Errorf("invalid URL %q", raw)
 	}
 	return nil
+}
+
+func startsWithPort(rest string) bool {
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	if len(rest) == 0 || len(rest) > 5 {
+		return false
+	}
+	port := 0
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if c < '0' || c > '9' {
+			return false
+		}
+		port = port*10 + int(c-'0')
+	}
+	return port >= 1 && port <= 65535
 }

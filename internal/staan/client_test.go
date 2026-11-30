@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // sampleResponse is a trimmed copy of the documented enriched response.
@@ -207,7 +208,8 @@ func TestValidate(t *testing.T) {
 		{"bad full_content", SearchParams{Query: "q", FullContent: "text"}, true},
 		{"full_content markdown ok", SearchParams{Query: "q", FullContent: ContentMarkdown}, false},
 		{"mutually exclusive domains", SearchParams{Query: "q", IncludeDomains: []string{"a.com"}, ExcludeDomains: []string{"b.com"}}, true},
-		{"too many include domains", SearchParams{Query: "q", IncludeDomains: make([]string, 11)}, true},
+		{"max include domains ok", SearchParams{Query: "q", IncludeDomains: strings.Split(strings.TrimSuffix(strings.Repeat("a.com,", MaxDomains), ","), ",")}, false},
+		{"too many include domains", SearchParams{Query: "q", IncludeDomains: make([]string, MaxDomains+1)}, true},
 		{"min_score zero ok", SearchParams{Query: "q", ExtraSnippets: true, MinScore: new(0.0)}, false},
 		{"empty include domain", SearchParams{Query: "q", IncludeDomains: []string{"a.com", " "}}, true},
 		{"empty exclude domain", SearchParams{Query: "q", ExcludeDomains: []string{""}}, true},
@@ -406,6 +408,8 @@ func TestFetchValidate(t *testing.T) {
 	}{
 		{"valid single", FetchParams{URLs: []string{"https://example.com"}}, false},
 		{"valid bare host", FetchParams{URLs: []string{"example.com/page"}}, false},
+		{"valid bare host with port", FetchParams{URLs: []string{"localhost:8080/page"}}, false},
+		{"valid bare ipv6", FetchParams{URLs: []string{"[::1]:8080/page"}}, false},
 		{"empty urls", FetchParams{URLs: nil}, true},
 		{"too many urls", FetchParams{URLs: make([]string, 11)}, true},
 		{"blank url", FetchParams{URLs: []string{" "}}, true},
@@ -424,5 +428,43 @@ func TestFetchValidate(t *testing.T) {
 				t.Fatalf("Validate() error = %v, wantErr = %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestSearchTrimsDomains(t *testing.T) {
+	var body searchRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		fmt.Fprint(w, `{"search_id":"x","query":{"q":"q","market":"en-us","count":0,"offset":0},"web":{"results":[]}}`)
+	}))
+	defer srv.Close()
+
+	client := NewClient("secret", WithBaseURL(srv.URL), WithRateLimit(1000, 1))
+	if _, err := client.Search(context.Background(), SearchParams{
+		Query:          "q",
+		IncludeDomains: []string{" docs.python.org ", " github.com"},
+	}); err != nil {
+		t.Fatalf("Search error: %v", err)
+	}
+	if len(body.IncludeDomains) != 2 || body.IncludeDomains[0] != "docs.python.org" || body.IncludeDomains[1] != "github.com" {
+		t.Errorf("IncludeDomains = %v, want trimmed", body.IncludeDomains)
+	}
+}
+
+func TestWithTimeoutAndHTTPClientOrderAndImmutability(t *testing.T) {
+	hc := &http.Client{Timeout: 30 * time.Second}
+
+	c1 := NewClient("k", WithTimeout(5*time.Second), WithHTTPClient(hc))
+	if c1.httpClient.Timeout != 5*time.Second {
+		t.Errorf("WithTimeout before WithHTTPClient: got %v, want 5s", c1.httpClient.Timeout)
+	}
+	c2 := NewClient("k", WithHTTPClient(hc), WithTimeout(7*time.Second))
+	if c2.httpClient.Timeout != 7*time.Second {
+		t.Errorf("WithHTTPClient before WithTimeout: got %v, want 7s", c2.httpClient.Timeout)
+	}
+	if hc.Timeout != 30*time.Second {
+		t.Errorf("caller's http.Client was mutated: timeout = %v, want 30s", hc.Timeout)
 	}
 }

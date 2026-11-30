@@ -39,7 +39,7 @@ Environment:
 
   STAAN_API_KEY       required; Staan API key, sent as a Bearer token
   STAAN_API_BASE_URL  optional; overrides the API base URL
-  STAAN_TIMEOUT       optional HTTP timeout, e.g. "10s" (default 10s)
+  STAAN_TIMEOUT       optional HTTP timeout, e.g. "10s" (default 10s; raise e.g. to 25s for live fetch calls)
 `
 
 func main() {

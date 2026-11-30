@@ -1,11 +1,10 @@
 // Package server wires the Staan API client into an MCP server.
 //
-// It exposes a single "web_search" tool backed by the Staan Web Search
-// endpoint. The endpoint is the same one documented as "Web Search for AI":
+// It exposes `web_search` and `web_fetch` tools backed by the Staan Web Search
+// and Fetch APIs. For search, "Web Search for AI" is not a separate endpoint:
 // enrichment is activated through the extra_snippets and full_content switches.
-// This server always enables enrichment, so every result carries reranked,
-// semantically scored content chunks and the tool is the "for AI" variant
-// rather than a plain SERP.
+// This server always enables enrichment on web_search, so every result carries
+// reranked, semantically scored content chunks rather than a plain SERP.
 package server
 
 import (

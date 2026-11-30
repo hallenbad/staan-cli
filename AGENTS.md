@@ -4,12 +4,13 @@ Guidance for agents working in this repository.
 
 ## What this is
 
-`staan-mcp` builds a single Go binary, `staan`, for the Staan web search API.
-Its subcommands: `staan mcp` runs a Model Context Protocol server that exposes
-the API to LLM agents as a single `web_search` tool (a **stdio** server
-launched by an MCP client such as Claude or Crush, not a long-running web
-service), and `staan query` / `staan query-ai` run the same searches from the
-command line.
+`staan-mcp` builds a single Go binary, `staan`, for the Staan web search and
+fetch APIs. Its subcommands: `staan mcp` runs a Model Context Protocol server
+that exposes the API to LLM agents as `web_search` and `web_fetch` tools (a
+**stdio** server launched by an MCP client such as Claude or Crush, not a
+long-running web service), `staan query` / `staan query-ai` run searches from
+the command line, `staan fetch` extracts page content from URLs, and
+`staan skill` prints the embedded `SKILL.md`.
 
 ## Commands
 
@@ -36,11 +37,14 @@ printf '%s\n%s\n' \
   | STAAN_API_KEY=dummy go run . mcp
 ```
 
-Smoke-test the query commands (flags, validation, help text) without a key:
+Smoke-test the CLI commands (flags, validation, help text) without a key:
 
 ```sh
+go run . mcp -h
 go run . query -h
 go run . query-ai -h
+go run . fetch -h
+go run . skill -h
 go run . query "test"   # fails with "STAAN_API_KEY is not set"
 ```
 
@@ -100,25 +104,27 @@ don't treat a short list as an error.
 `text: ""` and `length: 0`. Callers must check `FullContent.Length > 0` and
 treat empty snippets as "no qualifying chunks", not an error.
 
-**The tool result is not the API response.** The handler maps
-`staan.SearchResponse` to `SearchOutput` (`output.go`): unindented JSON, only
-title/url/snippet/published_date/extra_snippets/full_content per result, chunk
-text without scores. `full_content` is passed through untrimmed (the API
-documents no size limit); the tool description steers agents to a dedicated
-fetch tool instead. `extra_snippets` is always emitted (`[]`, never
-omitted) so an unfetchable page stays visible. Keep `staan` types as the wire
-format; shape agent-facing output in `output.go`.
+**The tool result is not the API response.** The handlers map
+`staan.SearchResponse` to `SearchOutput` and `staan.FetchResponse` to
+`FetchOutput` (`output.go`): unindented JSON, dropping `search_id`, favicons,
+thumbnails, display URLs, chunk scores, `request_id`, `usage`, and unused fetch
+metadata (`description`, `image`). `full_content` is passed through untrimmed
+(the API documents no size limit); the tool description steers agents to
+`web_fetch` instead. `extra_snippets` is always emitted (`[]`, never omitted) so
+an unfetchable page stays visible. Keep `staan` types as the wire format; shape
+agent-facing output in `output.go`.
 
-**Validation is duplicated on purpose.** `SearchParams.Validate` is enforced in
-`staan.Search` (so the client is safe standalone) and again in the handler and
-in the CLI (so bad tool arguments / flags produce a clean error rather than a
-network call). Keep `validate.go` in sync with any new params.
+**Validation is duplicated on purpose.** `SearchParams.Validate` and
+`FetchParams.Validate` are enforced in `staan.Search` / `staan.Fetch` (so the
+client is safe standalone) and again in the handlers and in the CLI (so bad
+tool arguments / flags produce a clean error rather than a network call). Keep
+`validate.go` in sync with any new params.
 
 **Shared config and output shape.** `internal/config` builds the client from
-`STAAN_*` env vars for every command; `server.NewSearchOutput` is the compact
-result shape reused by `staan <cmd> -json` via `json.MarshalIndent`. Keep env
-handling in `internal/config` and result shaping in `output.go`, not in the
-command files.
+`STAAN_*` env vars for every command; `server.NewSearchOutput` and
+`server.NewFetchOutput` are the compact result shapes reused by
+`staan <cmd> -json` via `json.MarshalIndent`. Keep env handling in
+`internal/config` and result shaping in `output.go`, not in the command files.
 
 **Rate limiting.** The API allows 20 req/s. The client uses
 `golang.org/x/time/rate` with a 20/s limiter and burst 20 via `WithRateLimit`.
@@ -137,16 +143,18 @@ of returning a Go error, so the agent sees a structured failure.
   artificial rate-limit waits.
 - MCP tool arguments arrive as `map[string]any`; numbers decode as `float64`, so
   tests pass `float64(20)` and friends. Read them with the strict helpers in
-  `tool.go` (`stringArg`, `intArg`, `floatArg`, `stringSliceArg`), not mcp-go's
-  `Get*` accessors: those silently default on a type mismatch, truncate
-  fractions, and drop non-string array items (which would lift a domain
-  filter). The server also enables `WithInputSchemaValidation`.
-- Optional numeric params where `0` is meaningful (`MinScore`) are pointers, so
-  "unset" (API default) and "explicitly 0" stay distinct.
+  `tool.go` (`stringArg`, `intArg`, `floatArg`, `stringSliceArg`, `boolArg`,
+  `optionalIntArg`), not mcp-go's `Get*` accessors: those silently default on a
+  type mismatch, truncate fractions, and drop non-string array items (which
+  would lift a domain filter). The server also enables
+  `WithInputSchemaValidation`, and optional properties use `nullable()` so
+  clients sending `null` pass schema validation and take defaults.
+- Optional numeric params where `0` is meaningful (`MinScore`, `MaxAge`) are
+  pointers, so "unset" (API default) and "explicitly 0" stay distinct.
 - CLI flags parse with the stdlib `flag` package, one `FlagSet` per command.
   Parsing stops at the first positional argument, so flags must precede the
-  query text; `positionalQuery` rejects later flags instead of folding them
-  into the query.
+  positional arguments; `positionalQuery` and `positionalURLs` reject later
+  flags instead of folding them into the query/URLs.
 - The client always sends `market`, substituting `DefaultMarket` (en-us) when
   empty; otherwise the API would fall back to its own fr-fr default.
 - Request/response structs in `types.go` carry JSON tags matching the wire
@@ -157,7 +165,8 @@ of returning a Go error, so the agent sees a structured failure.
 
 `internal/staan/types.go` centralizes the documented limits and enums
 (`DefaultMarket`, `SupportedMarkets`, `MaxQueryLength`, `MaxOffset`,
-`MinSnippets`/`MaxSnippets`, `ContentMarkdown`/`ContentHTML`, `MaxDomains`).
+`MinSnippets`/`MaxSnippets`, `ContentMarkdown`/`ContentHTML`, `MaxDomains`,
+`MinFetchURLs`/`MaxFetchURLs`, `MinMaxAge`, `FetchFormatMarkdown`/`FetchFormatText`).
 Reference these instead of literals.
 
 `SupportedMarkets` mirrors the API's `market` enum and is enforced by `Validate`,

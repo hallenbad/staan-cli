@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -39,13 +40,17 @@ func newFetchFlags(fs *flag.FlagSet) *fetchFlags {
 }
 
 func runFetch(args []string) error {
-	fs := flag.NewFlagSet("fetch", flag.ExitOnError)
+	fs := flag.NewFlagSet("fetch", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
 	f := newFetchFlags(fs)
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage: staan fetch [flags] <url> [url...]\n\nFlags:\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 

@@ -223,3 +223,15 @@ func TestWriteSkill(t *testing.T) {
 		t.Error("expected error for unexpected positional argument")
 	}
 }
+
+func TestRunMCPHelpAndUnexpectedArg(t *testing.T) {
+	if err := run([]string{"mcp", "-h"}); err != nil {
+		t.Errorf("mcp -h returned error: %v", err)
+	}
+	if err := run([]string{"mcp", "extra"}); err == nil {
+		t.Error("expected error for unexpected positional argument on mcp")
+	}
+	if err := run([]string{"query", "-bogus-flag"}); err == nil {
+		t.Error("expected error for unknown flag without exiting process")
+	}
+}
