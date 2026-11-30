@@ -125,7 +125,7 @@ func TestParamsFromRequestTreatsNullAsDefault(t *testing.T) {
 
 func TestServerValidatesInputSchema(t *testing.T) {
 	client := staan.NewClient("secret", staan.WithBaseURL("http://example.invalid"), staan.WithRateLimit(1000, 1))
-	s := New(client)
+	s := New(client, "test")
 	msg := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"web_search","arguments":{"q":"q","offset":15}}}`
 	resp := s.HandleMessage(context.Background(), []byte(msg))
 	out, err := json.Marshal(resp)
@@ -146,7 +146,7 @@ func TestServerAllowsNullOptionalArgumentsThroughSchemaValidation(t *testing.T) 
 	defer srv.Close()
 
 	client := staan.NewClient("secret", staan.WithBaseURL(srv.URL), staan.WithRateLimit(1000, 1))
-	s := New(client)
+	s := New(client, "test")
 
 	searchMsg := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"web_search","arguments":{"q":"q","market":null,"offset":null,"max_snippets":null,"min_score":null,"full_content":null,"include_domains":null,"exclude_domains":null}}}`
 	searchOut, err := json.Marshal(s.HandleMessage(context.Background(), []byte(searchMsg)))
@@ -163,7 +163,7 @@ func TestServerAllowsNullOptionalArgumentsThroughSchemaValidation(t *testing.T) 
 	defer fetchSrv.Close()
 
 	fetchClient := staan.NewClient("secret", staan.WithBaseURL(fetchSrv.URL), staan.WithRateLimit(1000, 1))
-	fetchServer := New(fetchClient)
+	fetchServer := New(fetchClient, "test")
 	fetchMsg := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"web_fetch","arguments":{"urls":["https://example.com"],"format":null,"include_images":null,"include_raw_html":null,"max_age":null}}}`
 	fetchOut, err := json.Marshal(fetchServer.HandleMessage(context.Background(), []byte(fetchMsg)))
 	if err != nil {
