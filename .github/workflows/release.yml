@@ -116,3 +116,8 @@ jobs:
           sha256sum staan_* > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" staan_* SHA256SUMS \
             --verify-tag --title "$GITHUB_REF_NAME" --notes-file ../release-notes.md
+      - name: Trigger homebrew tap bump
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          gh workflow run bump.yml --repo hallenbad/homebrew-tap --ref main

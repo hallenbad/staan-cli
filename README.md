@@ -240,7 +240,12 @@ run. Create the `no-changelog` label if it doesn't exist yet.
 The release workflow accepts stable `vMAJOR.MINOR.PATCH` tags on `main`. It
 runs the Go checks and publishes a GitHub Release with notes from the tagged
 changelog, archives for Linux, macOS, and Windows (amd64 and arm64), and a
-`SHA256SUMS` file.
+`SHA256SUMS` file. After publishing, it dispatches the `Bump formulae`
+workflow in [hallenbad/homebrew-tap](https://github.com/hallenbad/homebrew-tap)
+so the `staan` formula picks up the new version. This needs the repository
+secret `HOMEBREW_TAP_TOKEN`: a fine-grained personal access token with
+**Actions: read and write** on `hallenbad/homebrew-tap` (the token only
+triggers the workflow; the bump runs with the tap's own `GITHUB_TOKEN`).
 
 ## Layout
 
