@@ -39,7 +39,7 @@ func runMCP(args []string) error {
 		return err
 	}
 
-	s := server.New(client)
+	s := server.New(client, versionString())
 
 	if err := mcpserver.ServeStdio(s); err != nil {
 		return fmt.Errorf("serve stdio: %w", err)

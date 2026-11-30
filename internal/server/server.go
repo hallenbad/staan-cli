@@ -17,8 +17,6 @@ import (
 const (
 	// Name is the MCP server name advertised during initialization.
 	Name = "staan-mcp"
-	// Version is the MCP server version.
-	Version = "0.1.0"
 	// ToolWebSearch is the name of the web search tool.
 	ToolWebSearch = "web_search"
 	// ToolWebFetch is the name of the URL fetch tool.
@@ -34,10 +32,12 @@ const instructions = "Search the web and read page content via the Staan API. " 
 	"web_fetch extracts the main content of 1 to 10 known URLs (web pages, PDF, DOCX) as markdown or plain text."
 
 // New builds an MCPServer with the web search and fetch tools registered.
-func New(client *staan.Client) *mcpserver.MCPServer {
+// version is reported at initialize; callers pass the CLI version (see
+// main.go) so the MCP handshake and "staan --version" always agree.
+func New(client *staan.Client, version string) *mcpserver.MCPServer {
 	s := mcpserver.NewMCPServer(
 		Name,
-		Version,
+		version,
 		mcpserver.WithToolCapabilities(false),
 		mcpserver.WithInstructions(instructions),
 		// Enforce the tool schema before the handler runs, so a wrong type or an
