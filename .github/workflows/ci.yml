@@ -46,7 +46,7 @@ jobs:
       - name: Require an unreleased entry or exemption
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          EXEMPT: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
+          EXEMPT: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') || github.actor == 'dependabot[bot]' }}
         run: |
           if [[ $(grep -Fxc '## [Unreleased]' CHANGELOG.md) != 1 ]]; then
             printf '%s\n' 'CHANGELOG.md must have exactly one ## [Unreleased] heading.'

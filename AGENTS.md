@@ -149,6 +149,9 @@ of returning a Go error, so the agent sees a structured failure.
 - Add a bullet under `## [Unreleased]` in `CHANGELOG.md` for user-visible
   changes. For internal-only or release-only PRs, a maintainer can apply the
   `no-changelog` label. Follow the README's release steps to cut a version.
+  Dependabot PRs get `no-changelog` automatically (`labels` in
+  `dependabot.yml`), and the Changelog check also exempts `dependabot[bot]`
+  directly, so dependency bumps never need a manual label.
 - Inputs are validated in the client, not just the MCP schema. Tool schemas
   document constraints; `validate.go` enforces them.
 - Tests use `httptest.Server` and never hit the real API. `WithBaseURL` and
