@@ -1,11 +1,12 @@
-# staan-mcp
+# staan-cli
 
-A single binary, `staan`, for the [Staan web search API](https://docs.staan.ai/docs/web-search):
+Search the web and fetch page content with [Staan](https://docs.staan.ai/docs/web-search)
+from the command line or through an MCP server. Both modes use the same `staan` binary:
 
+- `staan query`, `staan query-ai`, and `staan fetch` run searches and extract
+  page content from the command line.
 - `staan mcp` runs an MCP (Model Context Protocol) server that exposes the API
   as `web_search` and `web_fetch` tools for LLM agents.
-- `staan query`, `staan query-ai`, and `staan fetch` run searches and URL
-  content extraction from the command line.
 - `staan skill` prints an Agent Skills `SKILL.md` describing how to use the CLI.
 
 The Staan "Web Search for AI" behavior is not a separate endpoint: it is the
