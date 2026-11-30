@@ -212,6 +212,36 @@ go vet ./...
 gofmt -l .        # should print nothing
 ```
 
+### Changelog and CI
+
+Add a user-facing bullet under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md)
+for changes to CLI or MCP behavior. For changes users won't notice, ask a
+maintainer to apply the `no-changelog` label. CI checks formatting, runs `go vet`
+and tests, and compiles the CLI on PRs and pushes to `main`.
+
+In GitHub's branch protection settings for `main`, require pull requests and
+mark **Go checks** and **Changelog** as required status checks after they first
+run. Create the `no-changelog` label if it doesn't exist yet.
+
+### Releases
+
+1. In a release PR, move the unreleased bullets under a new heading such as
+   `## [v0.1.0] - YYYY-MM-DD`, keeping `## [Unreleased]` at the top. Use
+   `no-changelog` for the release-only PR.
+2. After merging, tag the merged commit on `main` and push the tag:
+
+   ```sh
+   git switch main
+   git pull --ff-only
+   git tag -a v0.1.0 -m 'Release v0.1.0'
+   git push origin v0.1.0
+   ```
+
+The release workflow accepts stable `vMAJOR.MINOR.PATCH` tags on `main`. It
+runs the Go checks and publishes a GitHub Release with notes from the tagged
+changelog, archives for Linux, macOS, and Windows (amd64 and arm64), and a
+`SHA256SUMS` file.
+
 ## Layout
 
 ```

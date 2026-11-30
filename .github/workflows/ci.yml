@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [[ -n "$unformatted" ]]; then
+            printf 'Run gofmt on:\n%s\n' "$unformatted"
+            exit 1
+          fi
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build ./...
+
+  changelog:
+    name: Changelog
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require an unreleased entry or exemption
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EXEMPT: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
+        run: |
+          if [[ $(grep -Fxc '## [Unreleased]' CHANGELOG.md) != 1 ]]; then
+            printf '%s\n' 'CHANGELOG.md must have exactly one ## [Unreleased] heading.'
+            exit 1
+          fi
+          if [[ "$EXEMPT" == true ]]; then
+            exit 0
+          fi
+          base="$RUNNER_TEMP/base-changelog.md"
+          if git cat-file -e "$BASE_SHA:CHANGELOG.md"; then
+            git show "$BASE_SHA:CHANGELOG.md" > "$base"
+          else
+            : > "$base"
+          fi
+          if ! awk '
+            FNR == 1 { unreleased = 0 }
+            /^## / { unreleased = ($0 == "## [Unreleased]") }
+            unreleased && /^- [^[:space:]]/ {
+              if (FILENAME == ARGV[1]) previous[$0] = 1
+              else if (!($0 in previous)) added = 1
+            }
+            END { exit !added }
+          ' "$base" CHANGELOG.md; then
+            printf '%s\n' 'Add a bullet under ## [Unreleased] in CHANGELOG.md or ask a maintainer for the no-changelog label.'
+            exit 1
+          fi
